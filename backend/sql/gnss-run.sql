@@ -175,3 +175,19 @@ CREATE TABLE `run_user_profile` (
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE KEY `uk_user` (`user_id`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='跑者画像';
+
+-- ============ 跑步训练模块菜单 ============
+INSERT INTO sys_menu (parent_id, tree_path, name, type, route_name, route_path, component, perm, keep_alive, visible, sort, icon, redirect, create_time, update_time)
+SELECT 0, '0', '跑步训练', 'C', NULL, '/run', 'Layout', NULL, NULL, 1, 2, 'el-icon-Promotion', '/run/record', NOW(), NOW()
+WHERE NOT EXISTS (SELECT 1 FROM (SELECT id FROM sys_menu WHERE route_path = '/run' AND parent_id = 0) t);
+
+INSERT INTO sys_menu (parent_id, tree_path, name, type, route_name, route_path, component, perm, keep_alive, visible, sort, icon, redirect, create_time, update_time)
+SELECT p.id, CONCAT('0,', p.id), '跑步记录', 'M', 'RunRecord', 'record', 'run/record/index', NULL, 1, 1, 1, 'el-icon-List', NULL, NOW(), NOW()
+FROM sys_menu p
+WHERE p.route_path = '/run' AND p.parent_id = 0
+  AND NOT EXISTS (SELECT 1 FROM (SELECT id FROM sys_menu WHERE component = 'run/record/index') t);
+
+-- 超级管理员 / 系统管理员 授权
+INSERT IGNORE INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r CROSS JOIN sys_menu m
+WHERE r.code IN ('ROOT', 'ADMIN') AND m.component = 'run/record/index' OR (r.code IN ('ROOT','ADMIN') AND m.route_path = '/run' AND m.parent_id = 0 AND m.type = 'C');

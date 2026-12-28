@@ -16,19 +16,19 @@
         </div>
 
         <div class="login-brand__hero">
-          <h1 class="login-brand__title">开箱即用的企业级中后台解决方案</h1>
+          <h1 class="login-brand__title">GNSS 的智能跑步训练分析平台</h1>
           <ul class="login-brand__features">
             <li>
               <span class="i-svg:security" aria-hidden="true" />
-              安全可靠
+              GPS 轨迹记录
             </li>
             <li>
               <el-icon><Clock /></el-icon>
-              高效稳定
+              配速分段分析
             </li>
             <li>
               <span class="i-svg:flexible" aria-hidden="true" />
-              灵活扩展
+              心率区间评估
             </li>
           </ul>
         </div>

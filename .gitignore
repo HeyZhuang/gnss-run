@@ -9,6 +9,7 @@ frontend/dist/
 .env
 *.env
 !.env.example
+.env*.local
 application-local.yml
 !application-local.yml.example
 *.pem

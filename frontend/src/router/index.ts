@@ -104,6 +104,13 @@ export const constantRoutes: RouteRecordRaw[] = [
         meta: { title: "我的通知", icon: "user", hidden: true },
       },
       {
+        path: "/run/record/:id(\\d+)",
+        name: "RunRecordDetail",
+        component: () => import("@/views/run/record/detail.vue"),
+        // 从列表进入详情，高亮「跑步记录」菜单
+        meta: { title: "跑步分析详情", icon: "user", hidden: true, activeMenu: "/run/record" },
+      },
+      {
         path: "/detail/:id(\\d+)",
         name: "DemoDetail",
         component: () => import("@/views/demo/route/detail.vue"),
