@@ -1,0 +1,30 @@
+# 构建产物
+backend/target/
+frontend/node_modules/
+frontend/dist/
+*.jar
+*.class
+
+# 本地配置与密钥（绝不提交）
+.env
+*.env
+!.env.example
+application-local.yml
+!application-local.yml.example
+*.pem
+*.key
+*.p12
+
+# 日志与临时文件
+*.log
+logs/
+tmp/
+*.db
+*.sqlite
+*.zip
+
+# IDE / 系统
+.idea/
+.vscode/
+*.iml
+.DS_Store
