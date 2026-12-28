@@ -242,16 +242,30 @@ public class AppleHealthParser {
         return factory;
     }
 
+    /**
+     * 定位 export.xml。中文系统的健康导出会把文件命名为「导出.xml」，
+     * 且部分打包工具不写 UTF-8 标记导致文件名乱码，故按后缀 + 排除规则兜底。
+     */
     private static ZipEntry findEntry(ZipFile zip, String suffix) {
+        ZipEntry fallback = null;
         java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
             ZipEntry e = entries.nextElement();
+            if (e.isDirectory()) {
+                continue;
+            }
             String n = e.getName();
-            if (n.equalsIgnoreCase(suffix) || n.toLowerCase().endsWith("/" + suffix)) {
+            String base = n.substring(n.lastIndexOf('/') + 1).toLowerCase();
+            if (base.equals(suffix.toLowerCase())) {
                 return e;
             }
+            if (base.endsWith(".xml") && !base.contains("cda") && !base.contains("export_")) {
+                if (fallback == null) {
+                    fallback = e;
+                }
+            }
         }
-        return null;
+        return fallback;
     }
 
     private static String attr(XMLStreamReader reader, String name) {

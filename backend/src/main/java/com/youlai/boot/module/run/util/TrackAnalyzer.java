@@ -183,15 +183,9 @@ public class TrackAnalyzer {
             points.add(p);
         }
 
-        // ---------- 8. 爬升（海拔 5 点滑动平均后累计正增量，抑制气压计噪声） ----------
+        // ---------- 8. 爬升（海拔 5 点滑动平均 + 2m 迟滞门限，抑制气压计噪声） ----------
         double[] eleS = smoothEle(cleaned);
-        double eleGainRaw = 0;
-        for (int i = 1; i < n; i++) {
-            if (!Double.isNaN(eleS[i]) && !Double.isNaN(eleS[i - 1]) && eleS[i] > eleS[i - 1]) {
-                eleGainRaw += eleS[i] - eleS[i - 1];
-            }
-        }
-        int eleGain = (int) Math.round(eleGainRaw);
+        int eleGain = (int) Math.round(eleGain(eleS, 0, n - 1));
 
         AnalyzeResult r = new AnalyzeResult();
         r.setDistanceM((int) Math.round(totalDist));
@@ -232,18 +226,23 @@ public class TrackAnalyzer {
                 hrMax = Math.max(hrMax, hr);
             }
         }
-        // 本段爬升：海拔平滑后累计正增量
+        // 本段爬升：海拔平滑后按 2m 迟滞门限累计正增量
         double[] eleS = smoothEle(cleaned);
-        double eleGainRaw = 0;
-        for (int i = 1; i < cum.length; i++) {
-            if (cum[i] < splitStartCum || cum[i] > splitStartCum + dist + 1) {
-                continue;
-            }
-            if (!Double.isNaN(eleS[i]) && !Double.isNaN(eleS[i - 1]) && eleS[i] > eleS[i - 1]) {
-                eleGainRaw += eleS[i] - eleS[i - 1];
+        int from = 0;
+        int to = cum.length - 1;
+        for (int i = 0; i < cum.length; i++) {
+            if (cum[i] >= splitStartCum) {
+                from = i;
+                break;
             }
         }
-        int eleGain = (int) Math.round(eleGainRaw);
+        for (int i = from; i < cum.length; i++) {
+            if (cum[i] > splitStartCum + dist + 1) {
+                to = i - 1;
+                break;
+            }
+        }
+        int eleGain = (int) Math.round(eleGain(eleS, from, Math.max(from, to)));
 
         s.setAvgHr(hrCount > 0 ? (int) Math.round((double) hrSum / hrCount) : null);
         s.setMaxHr(hrMax > 0 ? hrMax : null);
@@ -252,8 +251,13 @@ public class TrackAnalyzer {
         return s;
     }
 
+    /** 爬升迟滞门限（米）：小于该幅度的起伏视为气压计噪声 */
+    private static final double ELE_HYSTERESIS_M = 2.0;
+
     /**
-     * 海拔 5 点滑动平均（缺失值跳过，无海拔时返回 NaN 数组）
+     * 海拔 5 点滑动平均（缺失/非法值跳过，无海拔时返回 NaN 数组）
+     *
+     * <p>部分 Apple 导出轨迹的 &lt;ele&gt; 为 0，属无效值，按缺失处理。</p>
      */
     private static double[] smoothEle(List<RawPoint> pts) {
         int n = pts.size();
@@ -263,7 +267,7 @@ public class TrackAnalyzer {
             double sum = 0;
             int cnt = 0;
             for (int j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) {
-                Double e = pts.get(j).getEle();
+                Double e = validEle(pts.get(j).getEle());
                 if (e != null) {
                     sum += e;
                     cnt++;
@@ -274,6 +278,40 @@ public class TrackAnalyzer {
             }
         }
         return out;
+    }
+
+    private static Double validEle(Double e) {
+        if (e == null || e == 0.0 || e < -500 || e > 9000) {
+            return null;
+        }
+        return e;
+    }
+
+    /**
+     * 迟滞累计爬升：只有相对基准上升超过门限才计入并抬升基准，下降超过门限则重置基准。
+     *
+     * <p>直接累加逐点正增量会把气压计/高度计噪声全部算成爬升（实测 1s 采样 5km 可虚增 800m）。</p>
+     */
+    private static double eleGain(double[] eleS, int from, int to) {
+        double gain = 0;
+        double ref = Double.NaN;
+        for (int i = from; i <= to; i++) {
+            double e = eleS[i];
+            if (Double.isNaN(e)) {
+                continue;
+            }
+            if (Double.isNaN(ref)) {
+                ref = e;
+                continue;
+            }
+            if (e > ref + ELE_HYSTERESIS_M) {
+                gain += e - ref;
+                ref = e;
+            } else if (e < ref - ELE_HYSTERESIS_M) {
+                ref = e;
+            }
+        }
+        return gain;
     }
 
     /**
