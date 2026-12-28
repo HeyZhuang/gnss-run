@@ -1,0 +1,306 @@
+package com.youlai.boot.module.run.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.youlai.boot.common.exception.BusinessException;
+import com.youlai.boot.common.result.PageResult;
+import com.youlai.boot.framework.security.util.SecurityUtils;
+import com.youlai.boot.module.run.mapper.RunPointMapper;
+import com.youlai.boot.module.run.mapper.RunRecordMapper;
+import com.youlai.boot.module.run.mapper.RunSplitMapper;
+import com.youlai.boot.module.run.mapper.RunUserProfileMapper;
+import com.youlai.boot.module.run.model.entity.RunPoint;
+import com.youlai.boot.module.run.model.entity.RunRecord;
+import com.youlai.boot.module.run.model.entity.RunSplit;
+import com.youlai.boot.module.run.model.entity.RunUserProfile;
+import com.youlai.boot.module.run.model.query.RunRecordQuery;
+import com.youlai.boot.module.run.model.vo.RunImportResultVO;
+import com.youlai.boot.module.run.model.vo.RunPointVO;
+import com.youlai.boot.module.run.model.vo.RunRecordDetailVO;
+import com.youlai.boot.module.run.model.vo.RunRecordVO;
+import com.youlai.boot.module.run.model.vo.RunSplitVO;
+import com.youlai.boot.module.run.service.RunService;
+import com.youlai.boot.module.run.util.AnalyzeResult;
+import com.youlai.boot.module.run.util.GpxParser;
+import com.youlai.boot.module.run.util.RawPoint;
+import com.youlai.boot.module.run.util.TrackAnalyzer;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 跑步训练服务实现
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class RunServiceImpl implements RunService {
+
+    private final RunRecordMapper recordMapper;
+    private final RunPointMapper pointMapper;
+    private final RunSplitMapper splitMapper;
+    private final RunUserProfileMapper profileMapper;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public RunImportResultVO importGpx(MultipartFile file) {
+        long begin = System.currentTimeMillis();
+        Long userId = SecurityUtils.getUserId();
+        if (userId == null) {
+            throw new BusinessException("未登录");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new BusinessException("请上传 GPX 文件");
+        }
+        String fileName = file.getOriginalFilename();
+        if (fileName == null || !fileName.toLowerCase().endsWith(".gpx")) {
+            throw new BusinessException("仅支持 .gpx 文件");
+        }
+
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (Exception e) {
+            throw new BusinessException("读取文件失败");
+        }
+        String uuid = sha256(bytes);
+
+        // 幂等：同一文件重复导入直接跳过
+        RunRecord exist = recordMapper.selectOne(new LambdaQueryWrapper<RunRecord>()
+                .eq(RunRecord::getUserId, userId)
+                .eq(RunRecord::getSource, "GPX")
+                .eq(RunRecord::getSourceUuid, uuid));
+        if (exist != null) {
+            RunImportResultVO vo = new RunImportResultVO();
+            vo.setRecordId(exist.getId());
+            vo.setDistanceM(exist.getDistanceM());
+            vo.setDurationS(exist.getDurationS());
+            vo.setAvgPace(avgPace(exist.getDurationS(), exist.getDistanceM()));
+            vo.setMessage("该文件已导入过，已跳过");
+            return vo;
+        }
+
+        List<RawPoint> raw;
+        try (InputStream in = new java.io.ByteArrayInputStream(bytes)) {
+            raw = GpxParser.parse(in);
+        } catch (Exception e) {
+            log.warn("GPX 解析失败", e);
+            throw new BusinessException("GPX 解析失败：" + e.getMessage());
+        }
+        if (raw.size() < 2) {
+            throw new BusinessException("GPX 中未找到有效轨迹点");
+        }
+
+        RunUserProfile profile = profileMapper.selectOne(new LambdaQueryWrapper<RunUserProfile>()
+                .eq(RunUserProfile::getUserId, userId));
+        Integer maxHrCfg = profile != null ? profile.getMaxHr() : null;
+        Integer restHrCfg = profile != null ? profile.getRestingHr() : null;
+
+        AnalyzeResult r = TrackAnalyzer.analyze(raw, maxHrCfg, restHrCfg);
+
+        // 入库：记录
+        RunRecord record = new RunRecord();
+        record.setUserId(userId);
+        record.setSource("GPX");
+        record.setSourceUuid(uuid);
+        record.setSportType("RUN");
+        record.setTitle(fileName);
+        record.setStartTime(r.getPoints().get(0).getTs());
+        record.setEndTime(r.getPoints().get(r.getPoints().size() - 1).getTs());
+        record.setDurationS(r.getDurationS());
+        record.setDistanceM(r.getDistanceM());
+        record.setAvgHr(r.getAvgHr());
+        record.setMaxHr(r.getMaxHr());
+        record.setElevationGain(r.getElevationGain());
+        record.setHasGps(1);
+        // 热量估算：体重(kg) × 距离(km) × 1.036（跑步经验系数）
+        if (profile != null && profile.getWeightKg() != null && profile.getWeightKg().doubleValue() > 0) {
+            record.setCalories((int) Math.round(profile.getWeightKg().doubleValue() * (r.getDistanceM() / 1000.0) * 1.036));
+        }
+        recordMapper.insert(record);
+
+        // 入库：轨迹点
+        for (RunPoint p : r.getPoints()) {
+            p.setRecordId(record.getId());
+            pointMapper.insert(p);
+        }
+        // 入库：分段
+        for (RunSplit s : r.getSplits()) {
+            s.setRecordId(record.getId());
+            splitMapper.insert(s);
+        }
+
+        RunImportResultVO vo = new RunImportResultVO();
+        vo.setRecordId(record.getId());
+        vo.setDistanceM(r.getDistanceM());
+        vo.setDurationS(r.getDurationS());
+        vo.setAvgPace(avgPace(r.getDurationS(), r.getDistanceM()));
+        vo.setAvgHr(r.getAvgHr());
+        vo.setMaxHr(r.getMaxHr());
+        vo.setPointCount(r.getPoints().size());
+        vo.setSplitCount(r.getSplits().size());
+        vo.setCostMs(System.currentTimeMillis() - begin);
+        vo.setMessage("导入成功（清洗漂移点 " + r.getDroppedPoints() + " 个）");
+        return vo;
+    }
+
+    @Override
+    public PageResult<RunRecordVO> getRecordPage(RunRecordQuery query) {
+        Long userId = SecurityUtils.getUserId();
+        LambdaQueryWrapper<RunRecord> wrapper = new LambdaQueryWrapper<RunRecord>()
+                .eq(RunRecord::getUserId, userId)
+                .ge(query.getStartDate() != null, RunRecord::getStartTime,
+                        query.getStartDate() != null ? query.getStartDate().atStartOfDay() : null)
+                .lt(query.getEndDate() != null, RunRecord::getStartTime,
+                        query.getEndDate() != null ? query.getEndDate().plusDays(1).atStartOfDay() : null)
+                .eq(query.getSource() != null && !query.getSource().isBlank(), RunRecord::getSource, query.getSource())
+                .orderByDesc(RunRecord::getStartTime);
+        Page<RunRecord> page = recordMapper.selectPage(new Page<>(query.getPageNum(), query.getPageSize()), wrapper);
+        Page<RunRecordVO> voPage = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        voPage.setRecords(page.getRecords().stream().map(this::toVO).toList());
+        return PageResult.success(voPage);
+    }
+
+    @Override
+    public RunRecordDetailVO getRecordDetail(Long id) {
+        Long userId = SecurityUtils.getUserId();
+        RunRecord record = recordMapper.selectById(id);
+        if (record == null || !record.getUserId().equals(userId)) {
+            throw new BusinessException("记录不存在");
+        }
+        RunRecordDetailVO vo = new RunRecordDetailVO();
+        vo.setRecord(toVO(record));
+
+        List<RunPoint> points = pointMapper.selectList(new LambdaQueryWrapper<RunPoint>()
+                .eq(RunPoint::getRecordId, id).orderByAsc(RunPoint::getSeq));
+        List<RunSplit> splits = splitMapper.selectList(new LambdaQueryWrapper<RunSplit>()
+                .eq(RunSplit::getRecordId, id).orderByAsc(RunSplit::getKmIndex));
+
+        // 分段配速分级（1 很快 → 5 很慢），以本次记录平均配速为基准，用于地图着色
+        Integer avgPace = avgPace(record.getDurationS(), record.getDistanceM());
+
+        vo.setPoints(points.stream().map(this::toPointVO).toList());
+        vo.setSplits(splits.stream().map(s -> toSplitVO(s, avgPace)).toList());
+
+        // 心率区间时长
+        RunUserProfile profile = profileMapper.selectOne(new LambdaQueryWrapper<RunUserProfile>()
+                .eq(RunUserProfile::getUserId, userId));
+        int maxHr = profile != null && profile.getMaxHr() != null ? profile.getMaxHr() : 190;
+        int restHr = profile != null && profile.getRestingHr() != null ? profile.getRestingHr() : 60;
+        vo.setMaxHrSetting(maxHr);
+        vo.setRestingHrSetting(restHr);
+
+        Map<Integer, Integer> zoneSeconds = new LinkedHashMap<>();
+        for (int z = 1; z <= 5; z++) {
+            zoneSeconds.put(z, 0);
+        }
+        for (int i = 1; i < points.size(); i++) {
+            Integer hr = points.get(i).getHr();
+            if (hr == null || hr <= 0) {
+                continue;
+            }
+            LocalDateTime t1 = points.get(i - 1).getTs();
+            LocalDateTime t2 = points.get(i).getTs();
+            int dt = 0;
+            if (t1 != null && t2 != null) {
+                dt = (int) Math.max(0, java.time.Duration.between(t1, t2).getSeconds());
+            }
+            zoneSeconds.merge(TrackAnalyzer.zoneOf(hr, maxHr, restHr), dt, Integer::sum);
+        }
+        vo.setZoneSeconds(zoneSeconds);
+        return vo;
+    }
+
+    @Override
+    public boolean deleteRecord(Long id) {
+        Long userId = SecurityUtils.getUserId();
+        RunRecord record = recordMapper.selectById(id);
+        if (record == null || !record.getUserId().equals(userId)) {
+            throw new BusinessException("记录不存在");
+        }
+        pointMapper.delete(new LambdaQueryWrapper<RunPoint>().eq(RunPoint::getRecordId, id));
+        splitMapper.delete(new LambdaQueryWrapper<RunSplit>().eq(RunSplit::getRecordId, id));
+        return recordMapper.deleteById(id) > 0;
+    }
+
+    // ---------------- 转换与工具 ----------------
+
+    private RunRecordVO toVO(RunRecord r) {
+        RunRecordVO vo = new RunRecordVO();
+        vo.setId(r.getId());
+        vo.setSource(r.getSource());
+        vo.setTitle(r.getTitle());
+        vo.setStartTime(r.getStartTime());
+        vo.setEndTime(r.getEndTime());
+        vo.setDurationS(r.getDurationS());
+        vo.setDistanceM(r.getDistanceM());
+        vo.setAvgHr(r.getAvgHr());
+        vo.setMaxHr(r.getMaxHr());
+        vo.setCalories(r.getCalories());
+        vo.setElevationGain(r.getElevationGain());
+        vo.setHasGps(r.getHasGps());
+        vo.setAvgPace(avgPace(r.getDurationS(), r.getDistanceM()));
+        return vo;
+    }
+
+    private RunPointVO toPointVO(RunPoint p) {
+        RunPointVO vo = new RunPointVO();
+        vo.setSeq(p.getSeq());
+        vo.setTs(p.getTs());
+        vo.setLat(p.getLat() == null ? null : p.getLat().doubleValue());
+        vo.setLng(p.getLng() == null ? null : p.getLng().doubleValue());
+        vo.setEle(p.getEle() == null ? null : p.getEle().doubleValue());
+        vo.setHr(p.getHr());
+        vo.setSpeed(p.getSpeed() == null ? null : p.getSpeed().doubleValue());
+        vo.setCadence(p.getCadence());
+        return vo;
+    }
+
+    private RunSplitVO toSplitVO(RunSplit s, Integer avgPace) {
+        RunSplitVO vo = new RunSplitVO();
+        vo.setKmIndex(s.getKmIndex());
+        vo.setDistanceM(s.getDistanceM());
+        vo.setDurationS(s.getDurationS());
+        vo.setPaceSPerKm(s.getPaceSPerKm());
+        vo.setAvgHr(s.getAvgHr());
+        vo.setMaxHr(s.getMaxHr());
+        vo.setHrZone(s.getHrZone());
+        vo.setElevationGain(s.getElevationGain());
+        if (s.getPaceSPerKm() != null && avgPace != null && s.getPaceSPerKm() > 0) {
+            int diff = s.getPaceSPerKm() - avgPace;
+            int level = diff <= -15 ? 1 : diff <= -5 ? 2 : diff < 5 ? 3 : diff < 15 ? 4 : 5;
+            vo.setPaceLevel(level);
+        } else {
+            vo.setPaceLevel(3);
+        }
+        return vo;
+    }
+
+    private Integer avgPace(Integer durationS, Integer distanceM) {
+        if (durationS == null || distanceM == null || distanceM <= 0) {
+            return null;
+        }
+        return (int) Math.round(durationS / (distanceM / 1000.0));
+    }
+
+    private String sha256(byte[] bytes) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(bytes));
+        } catch (Exception e) {
+            throw new BusinessException("计算文件摘要失败");
+        }
+    }
+}
