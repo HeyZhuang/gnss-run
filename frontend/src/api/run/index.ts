@@ -1,6 +1,7 @@
 import request from "@/utils/request";
 import type { PageResult } from "@/api/common";
 import type {
+  AppleHealthImportResult,
   RunImportResult,
   RunLoad,
   RunProfile,
@@ -52,6 +53,19 @@ const RunAPI = {
     return request<RunImportResult>({
       url: `${RUN_BASE_URL}/import/gpx`,
       method: "post",
+      data: formData,
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+
+  /** 导入 Apple 健康导出包 export.zip（解析最近 limit 次跑步） */
+  importAppleHealth(file: File, limit = 20) {
+    const formData = new FormData();
+    formData.append("file", file);
+    return request<AppleHealthImportResult>({
+      url: `${RUN_BASE_URL}/import/apple-health`,
+      method: "post",
+      params: { limit },
       data: formData,
       headers: { "Content-Type": "multipart/form-data" },
     });

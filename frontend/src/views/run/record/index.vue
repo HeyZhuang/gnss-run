@@ -21,6 +21,14 @@
         >
           <el-button type="primary" :loading="uploading">导入 GPX 轨迹</el-button>
         </el-upload>
+        <el-upload
+          :show-file-list="false"
+          :http-request="handleAppleUpload"
+          accept=".zip"
+          :disabled="appleUploading"
+        >
+          <el-button :loading="appleUploading">导入 Apple 健康数据</el-button>
+        </el-upload>
         <el-button @click="fetchData">刷新</el-button>
       </div>
 
@@ -86,6 +94,7 @@ import type { RunRecordItem } from "@/api/run/types";
 const router = useRouter();
 const loading = ref(false);
 const uploading = ref(false);
+const appleUploading = ref(false);
 const list = ref<RunRecordItem[]>([]);
 const total = ref(0);
 const dateRange = ref<[string, string] | null>(null);
@@ -145,6 +154,21 @@ async function handleUpload(options: any) {
     ElMessage.error(e instanceof Error ? e.message : "导入失败");
   } finally {
     uploading.value = false;
+  }
+}
+
+async function handleAppleUpload(options: any) {
+  appleUploading.value = true;
+  try {
+    const res = await RunAPI.importAppleHealth(options.file, 20);
+    ElMessage.success(res.message);
+    if (res.imported > 0) {
+      handleQuery();
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : "导入失败");
+  } finally {
+    appleUploading.value = false;
   }
 }
 

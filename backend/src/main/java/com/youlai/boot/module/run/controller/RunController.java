@@ -3,6 +3,7 @@ package com.youlai.boot.module.run.controller;
 import com.youlai.boot.common.result.PageResult;
 import com.youlai.boot.common.result.Result;
 import com.youlai.boot.module.run.model.query.RunRecordQuery;
+import com.youlai.boot.module.run.model.vo.AppleHealthImportVO;
 import com.youlai.boot.module.run.model.vo.RunImportResultVO;
 import com.youlai.boot.module.run.model.vo.RunRecordDetailVO;
 import com.youlai.boot.module.run.model.vo.RunRecordVO;
@@ -29,6 +30,14 @@ public class RunController {
     @PostMapping("/import/gpx")
     public Result<RunImportResultVO> importGpx(@RequestParam("file") MultipartFile file) {
         return Result.success(runService.importGpx(file));
+    }
+
+    @Operation(summary = "导入 Apple 健康导出包（export.zip）")
+    @PostMapping("/import/apple-health")
+    public Result<AppleHealthImportVO> importAppleHealth(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "limit", defaultValue = "20") int limit) {
+        return Result.success(runService.importAppleHealth(file, limit));
     }
 
     @Operation(summary = "跑步记录分页列表")

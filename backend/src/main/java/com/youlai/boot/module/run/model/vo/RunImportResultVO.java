@@ -8,11 +8,13 @@ import lombok.Data;
 public class RunImportResultVO {
 
     private Long recordId;
+    private String title;
     private Integer distanceM;
     private Integer durationS;
     private Integer avgPace;
     private Integer avgHr;
     private Integer maxHr;
+    private Integer hasGps;
     private Integer pointCount;
     private Integer splitCount;
     private Long costMs;

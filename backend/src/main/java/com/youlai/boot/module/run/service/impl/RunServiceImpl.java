@@ -14,6 +14,7 @@ import com.youlai.boot.module.run.model.entity.RunRecord;
 import com.youlai.boot.module.run.model.entity.RunSplit;
 import com.youlai.boot.module.run.model.entity.RunUserProfile;
 import com.youlai.boot.module.run.model.query.RunRecordQuery;
+import com.youlai.boot.module.run.model.vo.AppleHealthImportVO;
 import com.youlai.boot.module.run.model.vo.RunImportResultVO;
 import com.youlai.boot.module.run.model.vo.RunPointVO;
 import com.youlai.boot.module.run.model.vo.RunRecordDetailVO;
@@ -21,6 +22,7 @@ import com.youlai.boot.module.run.model.vo.RunRecordVO;
 import com.youlai.boot.module.run.model.vo.RunSplitVO;
 import com.youlai.boot.module.run.service.RunService;
 import com.youlai.boot.module.run.util.AnalyzeResult;
+import com.youlai.boot.module.run.util.AppleHealthParser;
 import com.youlai.boot.module.run.util.GpxParser;
 import com.youlai.boot.module.run.util.RawPoint;
 import com.youlai.boot.module.run.util.TrackAnalyzer;
@@ -235,6 +237,198 @@ public class RunServiceImpl implements RunService {
         pointMapper.delete(new LambdaQueryWrapper<RunPoint>().eq(RunPoint::getRecordId, id));
         splitMapper.delete(new LambdaQueryWrapper<RunSplit>().eq(RunSplit::getRecordId, id));
         return recordMapper.deleteById(id) > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppleHealthImportVO importAppleHealth(MultipartFile file, int limit) {
+        long begin = System.currentTimeMillis();
+        Long userId = SecurityUtils.getUserId();
+        if (userId == null) {
+            throw new BusinessException("未登录");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new BusinessException("请上传 Apple 健康导出包 export.zip");
+        }
+        String fileName = file.getOriginalFilename();
+        if (fileName == null || !fileName.toLowerCase().endsWith(".zip")) {
+            throw new BusinessException("仅支持 .zip 格式的 Apple 健康导出包");
+        }
+        int max = limit > 0 ? Math.min(limit, 200) : 20;
+
+        java.io.File tmp = null;
+        try {
+            tmp = java.io.File.createTempFile("apple-health-", ".zip");
+            file.transferTo(tmp);
+            List<AppleHealthParser.Workout> workouts;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(tmp)) {
+                workouts = AppleHealthParser.parse(zip, max);
+            }
+            if (workouts.isEmpty()) {
+                throw new BusinessException("导出包内没有跑步记录（Workout）");
+            }
+
+            RunUserProfile profile = profileMapper.selectOne(new LambdaQueryWrapper<RunUserProfile>()
+                    .eq(RunUserProfile::getUserId, userId));
+            Integer maxHrCfg = profile != null ? profile.getMaxHr() : null;
+            Integer restHrCfg = profile != null ? profile.getRestingHr() : null;
+
+            AppleHealthImportVO vo = new AppleHealthImportVO();
+            vo.setTotal(workouts.size());
+            vo.setImported(0);
+            vo.setSkipped(0);
+            vo.setFailed(0);
+            vo.setWithGps(0);
+
+            // 由旧到新入库，保证记录 id 顺序与时间一致
+            List<AppleHealthParser.Workout> ordered = new ArrayList<>(workouts);
+            ordered.sort(java.util.Comparator.comparingLong(w -> w.getStartMs() == null ? 0L : w.getStartMs()));
+
+            for (AppleHealthParser.Workout w : ordered) {
+                try {
+                    String key = w.getUuid() != null && !w.getUuid().isBlank()
+                            ? w.getUuid() : String.valueOf(w.getStartMs());
+                    String uuid = sha256(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    RunRecord exist = recordMapper.selectOne(new LambdaQueryWrapper<RunRecord>()
+                            .eq(RunRecord::getUserId, userId)
+                            .eq(RunRecord::getSource, "APPLE")
+                            .eq(RunRecord::getSourceUuid, uuid));
+                    if (exist != null) {
+                        vo.setSkipped(vo.getSkipped() + 1);
+                        continue;
+                    }
+                    RunImportResultVO item = saveAppleWorkout(w, userId, uuid, profile, maxHrCfg, restHrCfg);
+                    vo.getRecords().add(item);
+                    vo.setImported(vo.getImported() + 1);
+                    if (item.getHasGps() != null && item.getHasGps() == 1) {
+                        vo.setWithGps(vo.getWithGps() + 1);
+                    }
+                } catch (Exception e) {
+                    log.warn("Apple 健康跑步记录导入失败：{}", e.getMessage());
+                    vo.setFailed(vo.getFailed() + 1);
+                }
+            }
+            vo.setMessage("解析 " + vo.getTotal() + " 次跑步：导入 " + vo.getImported() + " 条，跳过已存在 "
+                    + vo.getSkipped() + " 条" + (vo.getFailed() > 0 ? "，失败 " + vo.getFailed() + " 条" : "")
+                    + "，带轨迹 " + vo.getWithGps() + " 条（耗时 " + (System.currentTimeMillis() - begin) + " ms）");
+            return vo;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("Apple 健康数据解析失败", e);
+            throw new BusinessException("Apple 健康数据解析失败：" + e.getMessage());
+        } finally {
+            if (tmp != null) {
+                tmp.delete();
+            }
+        }
+    }
+
+    /**
+     * 单次 Apple 跑步入库：有轨迹走 TrackAnalyzer（并注入心率采样），无轨迹仅按 Workout 统计入库
+     */
+    private RunImportResultVO saveAppleWorkout(AppleHealthParser.Workout w, Long userId, String uuid,
+                                               RunUserProfile profile, Integer maxHrCfg, Integer restHrCfg) {
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        LocalDateTime start = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(w.getStartMs()), zone);
+        LocalDateTime end = w.getEndMs() != null
+                ? LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(w.getEndMs()), zone)
+                : start.plusSeconds(w.getDurationS() == null ? 0 : w.getDurationS());
+
+        List<RunPoint> points = new ArrayList<>();
+        List<RunSplit> splits = new ArrayList<>();
+        AnalyzeResult r = null;
+        if (w.hasGps()) {
+            for (RawPoint p : w.getPoints()) {
+                Integer hr = hrAt(w.getHrSamples(), p.getTs());
+                if (hr != null) {
+                    p.setHr(hr);
+                }
+            }
+            r = TrackAnalyzer.analyze(w.getPoints(), maxHrCfg, restHrCfg);
+            points = r.getPoints();
+            splits = r.getSplits();
+        }
+
+        Integer distanceM = r != null && r.getDistanceM() > 0
+                ? r.getDistanceM()
+                : (w.getDistanceM() == null ? null : (int) Math.round(w.getDistanceM()));
+        Integer durationS = r != null && r.getDurationS() > 0 ? r.getDurationS() : w.getDurationS();
+        if (distanceM == null || distanceM <= 0 || durationS == null || durationS <= 0) {
+            throw new BusinessException("缺少距离或时长，跳过");
+        }
+
+        RunRecord record = new RunRecord();
+        record.setUserId(userId);
+        record.setSource("APPLE");
+        record.setSourceUuid(uuid);
+        record.setSportType("RUN");
+        record.setTitle("Apple Watch 跑步 · " + start.format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")));
+        record.setStartTime(start);
+        record.setEndTime(end);
+        record.setDurationS(durationS);
+        record.setDistanceM(distanceM);
+        record.setAvgHr(r != null && r.getAvgHr() != null ? r.getAvgHr() : w.getAvgHr());
+        record.setMaxHr(r != null && r.getMaxHr() != null ? r.getMaxHr() : w.getMaxHr());
+        record.setElevationGain(r != null ? r.getElevationGain() : 0);
+        if (w.getCalories() != null && w.getCalories() > 0) {
+            record.setCalories(w.getCalories());
+        } else if (profile != null && profile.getWeightKg() != null && profile.getWeightKg().doubleValue() > 0) {
+            record.setCalories((int) Math.round(profile.getWeightKg().doubleValue() * (distanceM / 1000.0) * 1.036));
+        }
+        record.setHasGps(w.hasGps() ? 1 : 0);
+        recordMapper.insert(record);
+
+        for (RunPoint p : points) {
+            p.setRecordId(record.getId());
+            pointMapper.insert(p);
+        }
+        for (RunSplit s : splits) {
+            s.setRecordId(record.getId());
+            splitMapper.insert(s);
+        }
+
+        RunImportResultVO vo = new RunImportResultVO();
+        vo.setRecordId(record.getId());
+        vo.setTitle(record.getTitle());
+        vo.setDistanceM(distanceM);
+        vo.setDurationS(durationS);
+        vo.setAvgPace(avgPace(durationS, distanceM));
+        vo.setAvgHr(record.getAvgHr());
+        vo.setMaxHr(record.getMaxHr());
+        vo.setHasGps(record.getHasGps());
+        vo.setPointCount(points.size());
+        vo.setSplitCount(splits.size());
+        vo.setMessage(w.hasGps() ? "含 GPS 轨迹" : "仅统计（无轨迹）");
+        return vo;
+    }
+
+    /** 取时间戳最近的心率采样（±15 秒内） */
+    private Integer hrAt(List<long[]> samples, Long ts) {
+        if (samples == null || samples.isEmpty() || ts == null) {
+            return null;
+        }
+        int lo = 0;
+        int hi = samples.size() - 1;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (samples.get(mid)[0] < ts) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        long[] best = samples.get(lo);
+        long diff = Math.abs(best[0] - ts);
+        if (lo > 0) {
+            long[] prev = samples.get(lo - 1);
+            long d2 = Math.abs(prev[0] - ts);
+            if (d2 < diff) {
+                best = prev;
+                diff = d2;
+            }
+        }
+        return diff <= 15_000L ? (int) best[1] : null;
     }
 
     // ---------------- 转换与工具 ----------------

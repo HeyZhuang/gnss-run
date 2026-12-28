@@ -2,6 +2,7 @@ package com.youlai.boot.module.run.service;
 
 import com.youlai.boot.common.result.PageResult;
 import com.youlai.boot.module.run.model.query.RunRecordQuery;
+import com.youlai.boot.module.run.model.vo.AppleHealthImportVO;
 import com.youlai.boot.module.run.model.vo.RunImportResultVO;
 import com.youlai.boot.module.run.model.vo.RunRecordDetailVO;
 import com.youlai.boot.module.run.model.vo.RunRecordVO;
@@ -16,6 +17,11 @@ public interface RunService {
      * 导入 GPX 轨迹文件（解析 → 清洗 → 分段 → 入库）
      */
     RunImportResultVO importGpx(MultipartFile file);
+
+    /**
+     * 导入 Apple 健康导出包（export.zip），解析最近 limit 次跑步
+     */
+    AppleHealthImportVO importAppleHealth(MultipartFile file, int limit);
 
     /**
      * 跑步记录分页

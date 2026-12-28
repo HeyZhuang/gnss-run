@@ -53,6 +53,16 @@ export interface RunRecordDetail {
 }
 
 /** 导入结果 */
+export interface AppleHealthImportResult {
+  total: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  withGps: number;
+  message: string;
+  records: RunImportResult[];
+}
+
 export interface RunImportResult {
   recordId: string;
   distanceM: number;
