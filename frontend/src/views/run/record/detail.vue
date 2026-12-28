@@ -1,137 +1,202 @@
 <template>
-  <div v-loading="loading" class="page-container">
-    <div class="run-head">
-      <el-button link type="primary" @click="router.back()">← 返回列表</el-button>
-      <span class="run-title">{{ record?.title || "跑步记录" }}</span>
-      <span class="run-sub">{{ record?.startTime }}</span>
-    </div>
+  <div
+    v-loading="loading"
+    class="run-detail"
+    element-loading-background="rgba(7, 9, 12, 0.78)"
+  >
+    <div class="rd-wrap">
+      <!-- 顶部：返回 + 品牌 -->
+      <div class="rd-top">
+        <button class="rd-back" type="button" @click="goBack">
+          <span class="rd-back__ar">←</span> 跑步记录
+        </button>
+        <div class="rd-brand">数字藏经阁<i>·</i>跑步训练分析</div>
+      </div>
 
-    <el-row :gutter="12">
-      <el-col :xs="24" :md="15">
-        <el-card shadow="never" class="card">
+      <!-- 标题区 -->
+      <div class="rd-head">
+        <h1 class="rd-title">{{ record?.title || "跑步记录" }}</h1>
+        <div class="rd-meta">
+          <span>{{ record?.startTime || "-" }}</span>
+          <i class="dot-sep"></i>
+          <span>{{ km }} km</span>
+          <i class="dot-sep"></i>
+          <span>均配速 {{ fmtPace(record?.avgPace ?? null) }}</span>
+        </div>
+      </div>
+
+      <div class="rd-grid">
+        <!-- 轨迹 -->
+        <section class="panel panel-map">
+          <div class="panel-hd">
+            <h2>轨迹与配速色带</h2>
+            <span class="hd-note">BD-09 · 按公里分段</span>
+          </div>
           <div id="run-map" class="map"></div>
           <div class="legend">
             <span v-for="(c, i) in PACE_COLORS" :key="i" class="legend-item">
               <i :style="{ background: c }"></i>{{ PACE_LABELS[i] }}
             </span>
-            <span class="legend-tip">轨迹按公里分段着色：越绿越快</span>
+            <span class="legend-tip">越绿越快</span>
           </div>
-        </el-card>
-      </el-col>
-      <el-col :xs="24" :md="9">
-        <el-card shadow="never" class="card">
-          <div class="kpi-grid">
-            <div class="kpi">
-              <div class="v">{{ km }}</div>
-              <div class="l">距离 km</div>
-            </div>
-            <div class="kpi">
-              <div class="v">{{ fmtDuration(record?.durationS ?? 0) }}</div>
-              <div class="l">用时</div>
-            </div>
-            <div class="kpi">
-              <div class="v">{{ fmtPace(record?.avgPace ?? null) }}</div>
-              <div class="l">平均配速</div>
-            </div>
-            <div class="kpi">
-              <div class="v">{{ record?.avgHr ?? "-" }}</div>
-              <div class="l">平均心率</div>
-            </div>
-            <div class="kpi">
-              <div class="v">{{ record?.maxHr ?? "-" }}</div>
-              <div class="l">最大心率</div>
-            </div>
-            <div class="kpi">
-              <div class="v">{{ record?.elevationGain ?? 0 }}<small>m</small></div>
-              <div class="l">累计爬升</div>
-            </div>
-          </div>
-        </el-card>
-        <el-card shadow="never" class="card mt12">
-          <div class="card-title">心率区间分布（Karvonen 储备心率法）</div>
-          <ECharts :options="zoneOption" height="215px" />
-          <div class="zone-tip">
-            最大心率 {{ detail?.maxHrSetting }} / 静息心率 {{ detail?.restingHrSetting }}，来自跑者画像
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+        </section>
 
-    <el-card shadow="never" class="card mt12">
-      <div class="card-title">分段配速与心率</div>
-      <ECharts :options="splitOption" :height="isMobile ? '200px' : '190px'" />
-      <el-table v-if="!isMobile" :data="splits" border size="small" class="mt8">
-        <el-table-column prop="kmIndex" label="公里" width="70" />
-        <el-table-column label="本段距离" width="100" align="right">
-          <template #default="{ row }">{{ row.distanceM }} m</template>
-        </el-table-column>
-        <el-table-column label="用时" width="100" align="right">
-          <template #default="{ row }">{{ fmtDuration(row.durationS) }}</template>
-        </el-table-column>
-        <el-table-column label="配速" width="100" align="right">
-          <template #default="{ row }">{{ fmtPace(row.paceSPerKm) }}</template>
-        </el-table-column>
-        <el-table-column label="配速评价" width="130">
-          <template #default="{ row }">
-            <span class="dot" :style="{ background: PACE_COLORS[(row.paceLevel ?? 3) - 1] }"></span>
-            {{ PACE_LABELS[(row.paceLevel ?? 3) - 1] }}
-          </template>
-        </el-table-column>
-        <el-table-column label="平均心率" width="100" align="right">
-          <template #default="{ row }">{{ row.avgHr ?? "-" }}</template>
-        </el-table-column>
-        <el-table-column label="最大心率" width="100" align="right">
-          <template #default="{ row }">{{ row.maxHr ?? "-" }}</template>
-        </el-table-column>
-        <el-table-column label="心率区间" width="100">
-          <template #default="{ row }">{{ row.hrZone ? `Z${row.hrZone}` : "-" }}</template>
-        </el-table-column>
-        <el-table-column label="爬升" width="90" align="right">
-          <template #default="{ row }">{{ row.elevationGain ?? 0 }} m</template>
-        </el-table-column>
-      </el-table>
-      <div v-else class="split-cards">
-        <div v-for="row in splits" :key="row.kmIndex" class="split-card">
-          <div class="sc-head">
-            <span class="sc-km">第 {{ row.kmIndex }} 公里</span>
-            <span class="sc-pace">{{ fmtPace(row.paceSPerKm) }}</span>
-            <span class="sc-level">
+        <div class="rd-side">
+          <!-- 关键指标 -->
+          <section class="panel">
+            <div class="panel-hd">
+              <h2>关键指标</h2>
+              <span class="hd-note">本次跑步</span>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi">
+                <div class="v">{{ km }}<small>km</small></div>
+                <div class="l">距离</div>
+              </div>
+              <div class="kpi">
+                <div class="v">{{ fmtDuration(record?.durationS ?? 0) }}</div>
+                <div class="l">用时</div>
+              </div>
+              <div class="kpi">
+                <div class="v">{{ fmtPace(record?.avgPace ?? null) }}</div>
+                <div class="l">平均配速</div>
+              </div>
+              <div class="kpi">
+                <div class="v">{{ record?.avgHr ?? "-" }}<small>bpm</small></div>
+                <div class="l">平均心率</div>
+              </div>
+              <div class="kpi">
+                <div class="v">{{ record?.maxHr ?? "-" }}<small>bpm</small></div>
+                <div class="l">最大心率</div>
+              </div>
+              <div class="kpi">
+                <div class="v">{{ record?.elevationGain ?? 0 }}<small>m</small></div>
+                <div class="l">累计爬升</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 心率区间 -->
+          <section class="panel">
+            <div class="panel-hd">
+              <h2>心率区间分布</h2>
+              <span class="hd-note">Karvonen 储备心率法</span>
+            </div>
+            <ECharts :options="zoneOption" height="205px" />
+            <div class="zone-tip">
+              最大心率 {{ detail?.maxHrSetting }} / 静息心率 {{ detail?.restingHrSetting }}，来自跑者画像
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 分段 -->
+      <section class="panel panel-split">
+        <div class="panel-hd">
+          <h2>分段配速与心率</h2>
+          <span class="hd-note">共 {{ splits.length }} 段</span>
+        </div>
+        <ECharts :options="splitOption" :height="isMobile ? '200px' : '200px'" />
+
+        <!-- 桌面：自绘表格 -->
+        <div v-if="!isMobile" class="split-table">
+          <div class="st-row st-head">
+            <span>公里</span>
+            <span class="num">本段距离</span>
+            <span class="num">用时</span>
+            <span class="num">配速</span>
+            <span>配速评价</span>
+            <span class="num">平均心率</span>
+            <span class="num">最大心率</span>
+            <span>心率区间</span>
+            <span class="num">爬升</span>
+          </div>
+          <div v-for="row in splits" :key="row.kmIndex" class="st-row">
+            <span class="st-km">{{ row.kmIndex }}</span>
+            <span class="num">{{ row.distanceM }} m</span>
+            <span class="num">{{ fmtDuration(row.durationS) }}</span>
+            <span class="num st-pace">{{ fmtPace(row.paceSPerKm) }}</span>
+            <span class="st-level">
               <i class="dot" :style="{ background: PACE_COLORS[(row.paceLevel ?? 3) - 1] }"></i>
               {{ PACE_LABELS[(row.paceLevel ?? 3) - 1] }}
             </span>
-            <span
-              v-if="row.hrZone"
-              class="sc-zone"
-              :style="{ color: ZONE_COLORS[(row.hrZone ?? 1) - 1], borderColor: ZONE_COLORS[(row.hrZone ?? 1) - 1] }"
-            >
-              Z{{ row.hrZone }}
+            <span class="num">{{ row.avgHr ?? "-" }}</span>
+            <span class="num">{{ row.maxHr ?? "-" }}</span>
+            <span>
+              <em
+                v-if="row.hrZone"
+                class="zone-chip"
+                :style="{ color: ZONE_COLORS[(row.hrZone ?? 1) - 1], borderColor: ZONE_COLORS[(row.hrZone ?? 1) - 1] }"
+              >
+                Z{{ row.hrZone }}
+              </em>
+              <template v-else>-</template>
             </span>
+            <span class="num">{{ row.elevationGain ?? 0 }} m</span>
           </div>
-          <div class="sc-meta">
-            <span>{{ row.distanceM }} m</span>
-            <span>用时 {{ fmtDuration(row.durationS) }}</span>
-            <span>心率 {{ row.avgHr ?? "-" }}/{{ row.maxHr ?? "-" }}</span>
-            <span>爬升 {{ row.elevationGain ?? 0 }} m</span>
-          </div>
+          <div v-if="!splits.length" class="empty">暂无分段数据</div>
         </div>
-        <div v-if="!splits.length" class="sc-empty">暂无分段数据</div>
-      </div>
-    </el-card>
+
+        <!-- 移动端：分段卡片 -->
+        <div v-else class="split-cards">
+          <div v-for="row in splits" :key="row.kmIndex" class="split-card">
+            <div class="sc-head">
+              <span class="sc-km">第 {{ row.kmIndex }} 公里</span>
+              <span class="sc-pace">{{ fmtPace(row.paceSPerKm) }}</span>
+              <span class="sc-level">
+                <i class="dot" :style="{ background: PACE_COLORS[(row.paceLevel ?? 3) - 1] }"></i>
+                {{ PACE_LABELS[(row.paceLevel ?? 3) - 1] }}
+              </span>
+              <em
+                v-if="row.hrZone"
+                class="zone-chip sc-zone"
+                :style="{ color: ZONE_COLORS[(row.hrZone ?? 1) - 1], borderColor: ZONE_COLORS[(row.hrZone ?? 1) - 1] }"
+              >
+                Z{{ row.hrZone }}
+              </em>
+            </div>
+            <div class="sc-meta">
+              <span>{{ row.distanceM }} m</span>
+              <span>用时 {{ fmtDuration(row.durationS) }}</span>
+              <span>心率 {{ row.avgHr ?? "-" }}/{{ row.maxHr ?? "-" }}</span>
+              <span>爬升 {{ row.elevationGain ?? 0 }} m</span>
+            </div>
+          </div>
+          <div v-if="!splits.length" class="empty">暂无分段数据</div>
+        </div>
+      </section>
+
+      <div class="rd-foot">数据来源：GNSS 轨迹 + 心率带 / Apple Watch 导入</div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ECharts from "@/components/ECharts/index.vue";
 import RunAPI from "@/api/run";
 import type { RunRecordDetail, RunSplitItem } from "@/api/run/types";
 import { haversine, loadBaiduMap } from "@/utils/baidu-map";
 
+/** 配速分级色（与开题口径一致：很快→很慢 = 绿—黄—橙—红—深红） */
 const PACE_COLORS = ["#16a34a", "#84cc16", "#f59e0b", "#f97316", "#dc2626"];
 const PACE_LABELS = ["很快", "快", "中等", "慢", "很慢"];
 const ZONE_NAMES = ["热身", "燃脂", "有氧", "阈值", "无氧"];
 const ZONE_COLORS = ["#94a3b8", "#38bdf8", "#22c55e", "#f59e0b", "#ef4444"];
+
+/** 黑金主题图表基础样式 */
+const GOLD = "#d4af37";
+const AXIS_LINE = "rgba(212, 175, 55, 0.22)";
+const SPLIT_LINE = "rgba(255, 255, 255, 0.06)";
+const AXIS_TEXT = "#8b93a3";
+const TOOLTIP = {
+  backgroundColor: "rgba(10, 13, 18, 0.94)",
+  borderColor: "rgba(212, 175, 55, 0.35)",
+  borderWidth: 1,
+  padding: [8, 12],
+  textStyle: { color: "#e6e8ec", fontSize: 12 },
+};
 
 const route = useRoute();
 const router = useRouter();
@@ -165,74 +230,119 @@ function fmtPace(sec: number | null) {
   return `${Math.floor(sec / 60)}'${String(sec % 60).padStart(2, "0")}"`;
 }
 
-/** 心率区间分布柱状图 */
+function goBack() {
+  if (window.history.length > 1) {
+    router.back();
+  } else {
+    router.push("/run/record");
+  }
+}
+
+/** 心率区间分布柱状图（黑金） */
 const zoneOption = computed(() => {
   const zs = detail.value?.zoneSeconds ?? {};
   const data = [1, 2, 3, 4, 5].map((z) => Math.round((Number(zs[z]) || 0) / 60));
   const total = data.reduce((a, b) => a + b, 0) || 1;
   return {
-    grid: { left: 40, right: 16, top: 24, bottom: 28 },
+    grid: { left: 40, right: 16, top: 26, bottom: 26 },
     tooltip: {
+      ...TOOLTIP,
       trigger: "axis",
+      axisPointer: { type: "shadow", shadowStyle: { color: "rgba(212, 175, 55, 0.08)" } },
       formatter: (p: any) => `${p[0].name}：${p[0].value} 分钟（${((p[0].value / total) * 100).toFixed(0)}%）`,
     },
     xAxis: {
       type: "category",
       data: ZONE_NAMES.map((n, i) => `Z${i + 1} ${n}`),
-      axisLabel: { fontSize: 11 },
+      axisLine: { lineStyle: { color: AXIS_LINE } },
+      axisTick: { show: false },
+      axisLabel: { fontSize: 11, color: AXIS_TEXT },
     },
-    yAxis: { type: "value", name: "分钟", axisLabel: { fontSize: 11 } },
+    yAxis: {
+      type: "value",
+      name: "分钟",
+      nameTextStyle: { color: AXIS_TEXT, fontSize: 10 },
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { fontSize: 11, color: AXIS_TEXT },
+      splitLine: { lineStyle: { color: SPLIT_LINE } },
+    },
     series: [
       {
         type: "bar",
-        barWidth: "52%",
-        data: data.map((v, i) => ({ value: v, itemStyle: { color: ZONE_COLORS[i] } })),
-        label: { show: true, position: "top", fontSize: 11 },
+        barWidth: "46%",
+        data: data.map((v, i) => ({
+          value: v,
+          itemStyle: { color: ZONE_COLORS[i], borderRadius: [2, 2, 0, 0] },
+        })),
+        label: { show: true, position: "top", fontSize: 11, color: "#c8cdd8" },
       },
     ],
   };
 });
 
-/** 分段配速 + 心率双轴折线 */
+/** 分段配速 + 心率双轴折线（黑金） */
 const splitOption = computed(() => {
   const s = splits.value;
   const m = isMobile.value;
   return {
-    grid: m ? { left: 34, right: 34, top: 28, bottom: 18 } : { left: 48, right: 48, top: 32, bottom: 24 },
-    tooltip: { trigger: "axis", confine: true },
+    grid: m ? { left: 34, right: 34, top: 30, bottom: 18 } : { left: 48, right: 48, top: 34, bottom: 22 },
+    tooltip: { ...TOOLTIP, trigger: "axis", confine: true },
     legend: {
       data: ["配速", "平均心率"],
       top: 0,
-      itemWidth: m ? 14 : 25,
-      itemHeight: m ? 8 : 14,
-      textStyle: { fontSize: m ? 10 : 11 },
+      itemWidth: m ? 14 : 22,
+      itemHeight: m ? 3 : 3,
+      icon: "roundRect",
+      textStyle: { fontSize: m ? 10 : 11, color: "#9aa3b2" },
     },
     xAxis: {
       type: "category",
       data: s.map((i) => `${i.kmIndex}km`),
-      axisLabel: { fontSize: m ? 10 : 11, interval: s.length > 8 ? "auto" : 0 },
+      axisLine: { lineStyle: { color: AXIS_LINE } },
+      axisTick: { show: false },
+      axisLabel: { fontSize: m ? 10 : 11, color: AXIS_TEXT, interval: s.length > 8 ? "auto" : 0 },
     },
     yAxis: [
-      { type: "value", name: m ? "" : "秒/km", inverse: true, axisLabel: { fontSize: m ? 10 : 11 } },
-      { type: "value", name: m ? "" : "bpm", axisLabel: { fontSize: m ? 10 : 11 } },
+      {
+        type: "value",
+        name: m ? "" : "秒/km",
+        nameTextStyle: { color: AXIS_TEXT, fontSize: 10 },
+        inverse: true,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { fontSize: m ? 10 : 11, color: AXIS_TEXT },
+        splitLine: { lineStyle: { color: SPLIT_LINE } },
+      },
+      {
+        type: "value",
+        name: m ? "" : "bpm",
+        nameTextStyle: { color: AXIS_TEXT, fontSize: 10 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { fontSize: m ? 10 : 11, color: AXIS_TEXT },
+        splitLine: { show: false },
+      },
     ],
     series: [
       {
         name: "配速",
         type: "line",
         smooth: true,
+        symbolSize: 5,
         data: s.map((i) => i.paceSPerKm),
-        itemStyle: { color: "#c0392b" },
-        lineStyle: { width: 2 },
+        itemStyle: { color: "#e8c86a" },
+        lineStyle: { width: 2, color: "#e8c86a" },
       },
       {
         name: "平均心率",
         type: "line",
         yAxisIndex: 1,
         smooth: true,
+        symbolSize: 5,
         data: s.map((i) => i.avgHr),
-        itemStyle: { color: "#2563eb" },
-        lineStyle: { width: 2 },
+        itemStyle: { color: "#e2604f" },
+        lineStyle: { width: 2, color: "#e2604f" },
       },
     ],
   };
@@ -300,7 +410,16 @@ async function initMap() {
   map.enableScrollWheelZoom(true);
 }
 
+/** 本页为沉浸式黑金页：隐藏后台侧栏 / 面包屑 / 标签栏 */
+function enterImmersive() {
+  document.body.classList.add("run-immersive");
+}
+function leaveImmersive() {
+  document.body.classList.remove("run-immersive");
+}
+
 onMounted(async () => {
+  enterImmersive();
   mq = window.matchMedia("(max-width: 767px)");
   isMobile.value = mq.matches;
   mq.addEventListener("change", onMediaChange);
@@ -316,64 +435,220 @@ onMounted(async () => {
   }
 });
 
+onActivated(enterImmersive);
+onDeactivated(leaveImmersive);
+
 onBeforeUnmount(() => {
+  leaveImmersive();
   map = null;
   mq?.removeEventListener("change", onMediaChange);
 });
 </script>
 
 <style scoped>
-/* 详情页内容比一屏高：父级 .page-container 默认 height:100% + flex 列布局会把卡片压缩
-   （分段卡片被压到 2px 看不见），这里改成随内容撑开，交给外层滚动 */
-.page-container {
-  height: auto;
+/* ============ 主题变量（对齐数字藏经阁黑金） ============ */
+.run-detail {
+  --gold: #d4af37;
+  --gold-soft: #f0d97a;
+  --gold-dim: rgba(212, 175, 55, 0.55);
+  --ink: #07090c;
+  --panel-bg: #0b0e13;
+  --line: rgba(212, 175, 55, 0.16);
+  --hair: rgba(255, 255, 255, 0.05);
+  --txt: #e6e8ec;
+  --txt-dim: #8b93a3;
+  --serif: "Noto Serif SC", "Songti SC", "SimSun", "STSong", serif;
+
+  position: relative;
   min-height: 100%;
+  height: auto;
+  padding: 0;
+  background:
+    radial-gradient(900px 420px at 78% -8%, rgba(212, 175, 55, 0.09), transparent 70%),
+    radial-gradient(700px 380px at 6% 0%, rgba(60, 90, 150, 0.1), transparent 70%),
+    var(--ink);
+  color: var(--txt);
 }
 
-.run-head {
+.rd-wrap {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 18px 22px 34px;
+}
+
+/* ============ 顶部 ============ */
+.rd-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.14);
 }
 
-.run-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.run-sub {
-  color: #909399;
+.rd-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
   font-size: 13px;
+  color: var(--gold-dim);
+  background: none;
+  border: none;
+  cursor: pointer;
+  transition: color 0.2s;
 }
 
-.card {
-  margin-bottom: 0;
+.rd-back:hover {
+  color: var(--gold-soft);
 }
 
-.mt12 {
-  margin-top: 12px;
+.rd-back__ar {
+  font-size: 14px;
+  line-height: 1;
 }
 
-.mt8 {
+.rd-brand {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: rgba(212, 175, 55, 0.62);
+  white-space: nowrap;
+}
+
+.rd-brand i {
+  margin: 0 6px;
+  font-style: normal;
+  color: rgba(212, 175, 55, 0.35);
+}
+
+.rd-head {
+  padding: 18px 0 16px;
+}
+
+.rd-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #f4efe2;
+}
+
+.rd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
   margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--txt-dim);
+  font-variant-numeric: tabular-nums;
 }
 
+.dot-sep {
+  width: 3px;
+  height: 3px;
+  background: rgba(212, 175, 55, 0.5);
+  border-radius: 50%;
+}
+
+/* ============ 栅格 ============ */
+.rd-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.rd-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.panel-split {
+  margin-top: 14px;
+}
+
+/* ============ 面板 ============ */
+.panel {
+  position: relative;
+  padding: 14px 16px 16px;
+  background:
+    linear-gradient(168deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 58%),
+    var(--panel-bg);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  min-width: 0;
+}
+
+.panel::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 64px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--gold), rgba(212, 175, 55, 0));
+}
+
+.panel-hd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.panel-hd h2 {
+  position: relative;
+  margin: 0;
+  padding-left: 10px;
+  font-family: var(--serif);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: #f2ead6;
+}
+
+.panel-hd h2::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 2px;
+  left: 0;
+  width: 2px;
+  background: var(--gold);
+}
+
+.hd-note {
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  color: rgba(212, 175, 55, 0.68);
+  white-space: nowrap;
+}
+
+/* ============ 地图 ============ */
 .map {
   width: 100%;
-  height: 520px;
-  border-radius: 4px;
+  height: 470px;
   overflow: hidden;
-  background: #f5f7fa;
+  background: #0d1117;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  /* 底图轻微压暗，融入黑金页；不改变轨迹语义色 */
+  filter: saturate(0.9) brightness(0.94);
 }
 
 .legend {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  margin-top: 10px;
-  font-size: 12px;
-  color: #606266;
+  gap: 6px 14px;
+  margin-top: 11px;
+  font-size: 11.5px;
+  color: var(--txt-dim);
 }
 
 .legend-item {
@@ -384,74 +659,160 @@ onBeforeUnmount(() => {
 
 .legend-item i {
   display: inline-block;
-  width: 18px;
-  height: 6px;
-  border-radius: 3px;
+  width: 16px;
+  height: 4px;
+  border-radius: 1px;
 }
 
 .legend-tip {
   margin-left: auto;
-  color: #909399;
+  color: rgba(212, 175, 55, 0.6);
+  letter-spacing: 0.5px;
 }
 
+/* ============ KPI ============ */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 14px 8px;
 }
 
 .kpi {
-  text-align: center;
+  padding: 9px 10px;
+  border-left: 1px solid rgba(212, 175, 55, 0.1);
+}
+
+.kpi:nth-child(3n + 1) {
+  padding-left: 0;
+  border-left: none;
+}
+
+.kpi:nth-child(n + 4) {
+  border-top: 1px solid rgba(212, 175, 55, 0.1);
 }
 
 .kpi .v {
-  font-size: 20px;
+  font-family: var(--serif);
+  font-size: 23px;
   font-weight: 600;
-  color: #303133;
+  line-height: 1.15;
+  color: var(--gold-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .kpi .v small {
-  font-size: 12px;
+  margin-left: 3px;
+  font-family: inherit;
+  font-size: 11px;
   font-weight: 400;
-  margin-left: 2px;
+  color: rgba(212, 175, 55, 0.55);
 }
 
 .kpi .l {
-  margin-top: 2px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.card-title {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 8px;
-  color: #303133;
+  margin-top: 3px;
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  color: #808a9b;
 }
 
 .zone-tip {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #909399;
+  margin-top: 6px;
+  font-size: 11px;
   text-align: right;
+  color: rgba(139, 147, 163, 0.7);
+}
+
+/* ============ 分段表格（自绘） ============ */
+.split-table {
+  margin-top: 12px;
+  font-size: 12.5px;
+}
+
+.st-row {
+  display: grid;
+  grid-template-columns: 58px 1.05fr 0.9fr 0.9fr 1.1fr 0.95fr 0.95fr 0.85fr 0.8fr;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--hair);
+  color: #cfd4de;
+  transition: background 0.18s;
+}
+
+.st-row:last-child {
+  border-bottom: none;
+}
+
+.st-row.st-head {
+  padding-bottom: 9px;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  color: rgba(212, 175, 55, 0.7);
+  border-bottom: 1px solid rgba(212, 175, 55, 0.22);
+}
+
+.st-row:not(.st-head):hover {
+  background: rgba(212, 175, 55, 0.05);
+}
+
+.st-row .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-km {
+  font-family: var(--serif);
+  font-size: 13px;
+  color: var(--gold-dim);
+}
+
+.st-pace {
+  font-family: var(--serif);
+  font-size: 13.5px;
+  color: #f2ead6;
+}
+
+.st-level {
+  display: inline-flex;
+  align-items: center;
+  color: #b9bfcc;
 }
 
 .dot {
   display: inline-block;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
   border-radius: 50%;
-  margin-right: 5px;
   vertical-align: middle;
 }
 
+.zone-chip {
+  display: inline-block;
+  padding: 0 6px;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 17px;
+  border: 1px solid;
+  border-radius: 9px;
+  opacity: 0.95;
+}
+
+.empty {
+  padding: 22px 0;
+  font-size: 12.5px;
+  text-align: center;
+  color: #6f7787;
+}
+
+/* ============ 移动端分段卡片 ============ */
 .split-cards {
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .split-card {
-  padding: 9px 2px;
-  border-bottom: 1px solid #ebeef5;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--hair);
 }
 
 .split-card:last-child {
@@ -465,46 +826,97 @@ onBeforeUnmount(() => {
 }
 
 .sc-km {
-  font-size: 12px;
-  color: #909399;
+  font-size: 11.5px;
+  letter-spacing: 0.4px;
+  color: #808a9b;
 }
 
 .sc-pace {
-  font-size: 17px;
+  font-family: var(--serif);
+  font-size: 18px;
   font-weight: 600;
-  color: #303133;
+  color: var(--gold-soft);
   font-variant-numeric: tabular-nums;
 }
 
 .sc-level {
   display: inline-flex;
   align-items: center;
-  font-size: 12px;
-  color: #606266;
+  font-size: 11.5px;
+  color: #a9b0bd;
 }
 
 .sc-zone {
   margin-left: auto;
-  padding: 0 6px;
-  border: 1px solid;
-  border-radius: 10px;
-  font-size: 11px;
-  line-height: 16px;
 }
 
 .sc-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  margin-top: 4px;
-  font-size: 12px;
-  color: #909399;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #808a9b;
+  font-variant-numeric: tabular-nums;
 }
 
-.sc-empty {
-  padding: 12px 0;
+/* ============ 页脚 ============ */
+.rd-foot {
+  margin-top: 16px;
+  font-size: 11px;
+  letter-spacing: 0.6px;
   text-align: center;
-  font-size: 12px;
-  color: #909399;
+  color: rgba(139, 147, 163, 0.45);
+}
+
+/* ============ 响应式 ============ */
+@media (max-width: 1024px) {
+  .rd-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .rd-wrap {
+    padding: 14px 14px 28px;
+  }
+
+  .rd-title {
+    font-size: 20px;
+  }
+
+  .map {
+    height: 300px;
+  }
+
+  .panel {
+    padding: 12px 12px 14px;
+  }
+
+  .kpi .v {
+    font-size: 19px;
+  }
+
+  .kpi .l {
+    font-size: 10px;
+    letter-spacing: 0.6px;
+  }
+}
+
+/* ============ 沉浸式：隐藏有来后台外壳 ============ */
+:global(body.run-immersive .layout-sidebar),
+:global(body.run-immersive .layout-navbar),
+:global(body.run-immersive .layout-tabs) {
+  display: none !important;
+}
+
+:global(body.run-immersive .layout-main) {
+  margin-left: 0 !important;
+  background: #07090c;
+}
+
+:global(body.run-immersive .layout-content) {
+  height: 100vh !important;
+  background: #07090c;
 }
 </style>
