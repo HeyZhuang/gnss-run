@@ -59,8 +59,8 @@
 
     <el-card shadow="never" class="card mt12">
       <div class="card-title">分段配速与心率</div>
-      <ECharts :options="splitOption" height="190px" />
-      <el-table :data="splits" border size="small" class="mt8">
+      <ECharts :options="splitOption" :height="isMobile ? '200px' : '190px'" />
+      <el-table v-if="!isMobile" :data="splits" border size="small" class="mt8">
         <el-table-column prop="kmIndex" label="公里" width="70" />
         <el-table-column label="本段距离" width="100" align="right">
           <template #default="{ row }">{{ row.distanceM }} m</template>
@@ -90,6 +90,32 @@
           <template #default="{ row }">{{ row.elevationGain ?? 0 }} m</template>
         </el-table-column>
       </el-table>
+      <div v-else class="split-cards">
+        <div v-for="row in splits" :key="row.kmIndex" class="split-card">
+          <div class="sc-head">
+            <span class="sc-km">第 {{ row.kmIndex }} 公里</span>
+            <span class="sc-pace">{{ fmtPace(row.paceSPerKm) }}</span>
+            <span class="sc-level">
+              <i class="dot" :style="{ background: PACE_COLORS[(row.paceLevel ?? 3) - 1] }"></i>
+              {{ PACE_LABELS[(row.paceLevel ?? 3) - 1] }}
+            </span>
+            <span
+              v-if="row.hrZone"
+              class="sc-zone"
+              :style="{ color: ZONE_COLORS[(row.hrZone ?? 1) - 1], borderColor: ZONE_COLORS[(row.hrZone ?? 1) - 1] }"
+            >
+              Z{{ row.hrZone }}
+            </span>
+          </div>
+          <div class="sc-meta">
+            <span>{{ row.distanceM }} m</span>
+            <span>用时 {{ fmtDuration(row.durationS) }}</span>
+            <span>心率 {{ row.avgHr ?? "-" }}/{{ row.maxHr ?? "-" }}</span>
+            <span>爬升 {{ row.elevationGain ?? 0 }} m</span>
+          </div>
+        </div>
+        <div v-if="!splits.length" class="sc-empty">暂无分段数据</div>
+      </div>
     </el-card>
   </div>
 </template>
@@ -116,6 +142,13 @@ const splits = computed<RunSplitItem[]>(() => detail.value?.splits ?? []);
 const km = computed(() => ((record.value?.distanceM ?? 0) / 1000).toFixed(2));
 
 let map: any = null;
+
+/** 移动端（<768px）用卡片列表代替 9 列宽表 */
+const isMobile = ref(false);
+let mq: MediaQueryList | null = null;
+const onMediaChange = (e: MediaQueryListEvent) => {
+  isMobile.value = e.matches;
+};
 
 function fmtDuration(sec: number) {
   const h = Math.floor(sec / 3600);
@@ -163,14 +196,25 @@ const zoneOption = computed(() => {
 /** 分段配速 + 心率双轴折线 */
 const splitOption = computed(() => {
   const s = splits.value;
+  const m = isMobile.value;
   return {
-    grid: { left: 48, right: 48, top: 32, bottom: 24 },
-    tooltip: { trigger: "axis" },
-    legend: { data: ["配速", "平均心率"], top: 0, textStyle: { fontSize: 11 } },
-    xAxis: { type: "category", data: s.map((i) => `${i.kmIndex}km`), axisLabel: { fontSize: 11 } },
+    grid: m ? { left: 34, right: 34, top: 28, bottom: 18 } : { left: 48, right: 48, top: 32, bottom: 24 },
+    tooltip: { trigger: "axis", confine: true },
+    legend: {
+      data: ["配速", "平均心率"],
+      top: 0,
+      itemWidth: m ? 14 : 25,
+      itemHeight: m ? 8 : 14,
+      textStyle: { fontSize: m ? 10 : 11 },
+    },
+    xAxis: {
+      type: "category",
+      data: s.map((i) => `${i.kmIndex}km`),
+      axisLabel: { fontSize: m ? 10 : 11, interval: s.length > 8 ? "auto" : 0 },
+    },
     yAxis: [
-      { type: "value", name: "秒/km", inverse: true, axisLabel: { fontSize: 11 } },
-      { type: "value", name: "bpm", axisLabel: { fontSize: 11 } },
+      { type: "value", name: m ? "" : "秒/km", inverse: true, axisLabel: { fontSize: m ? 10 : 11 } },
+      { type: "value", name: m ? "" : "bpm", axisLabel: { fontSize: m ? 10 : 11 } },
     ],
     series: [
       {
@@ -257,6 +301,9 @@ async function initMap() {
 }
 
 onMounted(async () => {
+  mq = window.matchMedia("(max-width: 767px)");
+  isMobile.value = mq.matches;
+  mq.addEventListener("change", onMediaChange);
   try {
     const id = String(route.params.id);
     detail.value = await RunAPI.getDetail(id);
@@ -271,10 +318,18 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   map = null;
+  mq?.removeEventListener("change", onMediaChange);
 });
 </script>
 
 <style scoped>
+/* 详情页内容比一屏高：父级 .page-container 默认 height:100% + flex 列布局会把卡片压缩
+   （分段卡片被压到 2px 看不见），这里改成随内容撑开，交给外层滚动 */
+.page-container {
+  height: auto;
+  min-height: 100%;
+}
+
 .run-head {
   display: flex;
   align-items: center;
@@ -388,5 +443,68 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   margin-right: 5px;
   vertical-align: middle;
+}
+
+.split-cards {
+  margin-top: 8px;
+}
+
+.split-card {
+  padding: 9px 2px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.split-card:last-child {
+  border-bottom: none;
+}
+
+.sc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.sc-km {
+  font-size: 12px;
+  color: #909399;
+}
+
+.sc-pace {
+  font-size: 17px;
+  font-weight: 600;
+  color: #303133;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-level {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  color: #606266;
+}
+
+.sc-zone {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.sc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.sc-empty {
+  padding: 12px 0;
+  text-align: center;
+  font-size: 12px;
+  color: #909399;
 }
 </style>
