@@ -24,4 +24,7 @@ public class RunRecordVO {
 
     @Schema(description = "平均配速(秒/公里)")
     private Integer avgPace;
+
+    @Schema(description = "训练负荷 TRIMP")
+    private Double trimp;
 }

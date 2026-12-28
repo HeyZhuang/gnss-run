@@ -12,7 +12,7 @@ import { isTenantEnabled } from "@/utils/tenant";
  */
 export function setupPermissionGuard() {
   // 前缀匹配，/f 命中所有 /f/:formKey 分享页
-  const whiteList = ["/login", "/f", "/oidc/callback", "/data-screen"];
+  const whiteList = ["/login", "/oidc/callback"];
 
   router.beforeEach(async (to, _from) => {
     NProgress.start();

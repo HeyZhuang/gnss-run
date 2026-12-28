@@ -24,6 +24,7 @@ import com.youlai.boot.module.run.util.AnalyzeResult;
 import com.youlai.boot.module.run.util.GpxParser;
 import com.youlai.boot.module.run.util.RawPoint;
 import com.youlai.boot.module.run.util.TrackAnalyzer;
+import com.youlai.boot.module.run.util.TrimpCalculator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -169,7 +170,8 @@ public class RunServiceImpl implements RunService {
                 .orderByDesc(RunRecord::getStartTime);
         Page<RunRecord> page = recordMapper.selectPage(new Page<>(query.getPageNum(), query.getPageSize()), wrapper);
         Page<RunRecordVO> voPage = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
-        voPage.setRecords(page.getRecords().stream().map(this::toVO).toList());
+        int[] hr = hrOf(userId);
+        voPage.setRecords(page.getRecords().stream().map(r -> toVO(r, hr)).toList());
         return PageResult.success(voPage);
     }
 
@@ -181,7 +183,7 @@ public class RunServiceImpl implements RunService {
             throw new BusinessException("记录不存在");
         }
         RunRecordDetailVO vo = new RunRecordDetailVO();
-        vo.setRecord(toVO(record));
+        vo.setRecord(toVO(record, hrOf(userId)));
 
         List<RunPoint> points = pointMapper.selectList(new LambdaQueryWrapper<RunPoint>()
                 .eq(RunPoint::getRecordId, id).orderByAsc(RunPoint::getSeq));
@@ -237,7 +239,16 @@ public class RunServiceImpl implements RunService {
 
     // ---------------- 转换与工具 ----------------
 
-    private RunRecordVO toVO(RunRecord r) {
+    private int[] hrOf(Long userId) {
+        RunUserProfile p = profileMapper.selectOne(new LambdaQueryWrapper<RunUserProfile>()
+                .eq(RunUserProfile::getUserId, userId).last("limit 1"));
+        int maxHr = p != null && p.getMaxHr() != null ? p.getMaxHr() : 190;
+        int restHr = p != null && p.getRestingHr() != null ? p.getRestingHr() : 60;
+        int gender = p != null && p.getGender() != null ? p.getGender() : 1;
+        return new int[]{maxHr, restHr, gender};
+    }
+
+    private RunRecordVO toVO(RunRecord r, int[] hr) {
         RunRecordVO vo = new RunRecordVO();
         vo.setId(r.getId());
         vo.setSource(r.getSource());
@@ -252,6 +263,10 @@ public class RunServiceImpl implements RunService {
         vo.setElevationGain(r.getElevationGain());
         vo.setHasGps(r.getHasGps());
         vo.setAvgPace(avgPace(r.getDurationS(), r.getDistanceM()));
+        if (r.getDurationS() != null) {
+            double t = TrimpCalculator.trimp(r.getDurationS(), r.getAvgHr(), hr[0], hr[1], hr[2]);
+            vo.setTrimp(Math.round(t * 10) / 10.0);
+        }
         return vo;
     }
 

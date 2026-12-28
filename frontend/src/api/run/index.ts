@@ -2,9 +2,19 @@ import request from "@/utils/request";
 import type { PageResult } from "@/api/common";
 import type {
   RunImportResult,
+  RunLoad,
+  RunProfile,
+  RunProfileForm,
   RunRecordDetail,
   RunRecordItem,
   RunRecordQuery,
+  Runner,
+  SocialComment,
+  SocialPost,
+  TrainPlan,
+  TrainPlanDetail,
+  TrainPlanForm,
+  TrainPlanItem,
 } from "./types";
 
 const RUN_BASE_URL = "/api/v1/run";
@@ -44,6 +54,155 @@ const RunAPI = {
       method: "post",
       data: formData,
       headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+
+  // ---------------- 跑者画像 ----------------
+
+  getProfile() {
+    return request<RunProfile>({
+      url: `${RUN_BASE_URL}/profile`,
+      method: "get",
+    });
+  },
+
+  saveProfile(data: RunProfileForm) {
+    return request<RunProfile>({
+      url: `${RUN_BASE_URL}/profile`,
+      method: "put",
+      data,
+    });
+  },
+
+  // ---------------- 训练负荷 ----------------
+
+  getLoad(days = 90) {
+    return request<RunLoad>({
+      url: `${RUN_BASE_URL}/load`,
+      method: "get",
+      params: { days },
+    });
+  },
+
+  // ---------------- 训练计划 ----------------
+
+  getPlans() {
+    return request<TrainPlan[]>({
+      url: `${RUN_BASE_URL}/plans`,
+      method: "get",
+    });
+  },
+
+  getPlanDetail(id: string) {
+    return request<TrainPlanDetail>({
+      url: `${RUN_BASE_URL}/plans/${id}`,
+      method: "get",
+    });
+  },
+
+  createPlan(data: TrainPlanForm) {
+    return request<TrainPlanDetail>({
+      url: `${RUN_BASE_URL}/plans`,
+      method: "post",
+      data,
+    });
+  },
+
+  updatePlan(id: string, data: Partial<TrainPlanForm> & { status?: number }) {
+    return request<TrainPlanDetail>({
+      url: `${RUN_BASE_URL}/plans/${id}`,
+      method: "put",
+      data,
+    });
+  },
+
+  deletePlan(id: string) {
+    return request<void>({
+      url: `${RUN_BASE_URL}/plans/${id}`,
+      method: "delete",
+    });
+  },
+
+  startPlan(id: string) {
+    return request<TrainPlanDetail>({
+      url: `${RUN_BASE_URL}/plans/${id}/start`,
+      method: "post",
+    });
+  },
+
+  updatePlanItem(itemId: string, status: number) {
+    return request<TrainPlanItem>({
+      url: `${RUN_BASE_URL}/plans/items/${itemId}`,
+      method: "put",
+      params: { status },
+    });
+  },
+
+  autoMatchPlan(id: string) {
+    return request<number>({
+      url: `${RUN_BASE_URL}/plans/${id}/auto-match`,
+      method: "post",
+    });
+  },
+
+  // ---------------- 跑友社交 ----------------
+
+  getFeed(params: { pageNum: number; pageSize: number; scope?: string }) {
+    return request<PageResult<SocialPost>>({
+      url: `${RUN_BASE_URL}/social/feed`,
+      method: "get",
+      params,
+    });
+  },
+
+  createPost(data: { content: string; recordId?: string | null }) {
+    return request<SocialPost>({
+      url: `${RUN_BASE_URL}/social/posts`,
+      method: "post",
+      data,
+    });
+  },
+
+  deletePost(id: string) {
+    return request<void>({
+      url: `${RUN_BASE_URL}/social/posts/${id}`,
+      method: "delete",
+    });
+  },
+
+  toggleLike(id: string) {
+    return request<{ liked: boolean; likeCount: number }>({
+      url: `${RUN_BASE_URL}/social/posts/${id}/like`,
+      method: "post",
+    });
+  },
+
+  getComments(id: string) {
+    return request<SocialComment[]>({
+      url: `${RUN_BASE_URL}/social/posts/${id}/comments`,
+      method: "get",
+    });
+  },
+
+  addComment(id: string, content: string) {
+    return request<SocialComment>({
+      url: `${RUN_BASE_URL}/social/posts/${id}/comments`,
+      method: "post",
+      data: { content },
+    });
+  },
+
+  getRunners() {
+    return request<Runner[]>({
+      url: `${RUN_BASE_URL}/social/runners`,
+      method: "get",
+    });
+  },
+
+  toggleFollow(userId: string) {
+    return request<{ following: boolean }>({
+      url: `${RUN_BASE_URL}/social/runners/${userId}/follow`,
+      method: "post",
     });
   },
 };

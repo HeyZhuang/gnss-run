@@ -9,7 +9,6 @@ import { setupDirective } from "@/directives";
 import { setupRouter } from "@/router";
 import { setupStore } from "@/stores";
 import { setupI18n } from "@/lang";
-import { setupFormCreate } from "@/plugins/form-create";
 import { setupPermissionGuard } from "@/router/guards";
 
 const app = createApp(App);
@@ -18,7 +17,6 @@ setupDirective(app);
 setupI18n(app);
 setupRouter(app);
 setupStore(app);
-setupFormCreate(app);
 
 setupPermissionGuard();
 

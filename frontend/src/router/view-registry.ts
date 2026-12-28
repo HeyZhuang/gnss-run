@@ -1,7 +1,5 @@
 // 视图组件注册表，供动态路由解析和菜单页面选择共用
 
-import { ensureFormCreate } from "@/plugins/form-create";
-
 /**
  * 全部视图模块，键形如 /src/views/system/user/index.vue
  */
@@ -51,24 +49,13 @@ export function normalizeViewPath(componentPath: string): string {
   return path === "iframe" ? path : (findViewPath(path) ?? path);
 }
 
-// 用到 form-create 的视图：动态表单模块本身，以及内嵌表单的业务流程页
-const FORM_VIEW_PATTERN = /^(form|workflow)(\/|$)/;
-
 /**
  * 解析组件：支持 system/user 与 system/user/index 两种写法，未命中回退 404
  */
 export function resolveComponent(componentPath: string) {
   const path = resolveViewPath(componentPath);
   const file = findViewPath(path) ?? "common/error/404";
-  const loader = viewModules[`${VIEW_PREFIX}${file}.vue`];
-
-  if (!FORM_VIEW_PATTERN.test(file)) return loader;
-
-  // 表单页的 <form-create> 依赖全局注册，组件加载前先完成注册
-  return async () => {
-    await ensureFormCreate();
-    return loader();
-  };
+  return viewModules[`${VIEW_PREFIX}${file}.vue`];
 }
 
 /**

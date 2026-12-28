@@ -1,23 +1,10 @@
 import type { App } from "vue";
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from "vue-router";
-import { ensureFormCreate } from "@/plugins/form-create";
 
 /**
  * 布局组件，供各路由复用（懒加载）
  */
 export const Layout = () => import("@/layouts/index.vue");
-
-/**
- * 布局外大屏路由：不套后台 Layout，整页铺满视口，菜单以站内外链形式新标签页打开
- */
-const screenRoutes: RouteRecordRaw[] = [
-  {
-    path: "/data-screen",
-    name: "DataScreen",
-    component: () => import("@/views/demo/data-screen/index.vue"),
-    meta: { hidden: true, title: "数据大屏" },
-  },
-];
 
 // 静态路由
 export const constantRoutes: RouteRecordRaw[] = [
@@ -46,20 +33,6 @@ export const constantRoutes: RouteRecordRaw[] = [
     component: () => import("@/views/login/oidc-callback.vue"),
     meta: { hidden: true },
   },
-
-  // 公开表单分享页（匿名访问，守卫白名单，不套管理端 Layout）
-  {
-    path: "/f/:formKey",
-    name: "FormShare",
-    component: async () => {
-      await ensureFormCreate();
-      return import("@/views/form/share.vue");
-    },
-    meta: { hidden: true, title: "表单填写" },
-  },
-
-  // 大屏演示页（独立成页，不经后台框架）
-  ...screenRoutes,
 
   {
     path: "/",
@@ -109,24 +82,6 @@ export const constantRoutes: RouteRecordRaw[] = [
         component: () => import("@/views/run/record/detail.vue"),
         // 从列表进入详情，高亮「跑步记录」菜单
         meta: { title: "跑步分析详情", icon: "user", hidden: true, activeMenu: "/run/record" },
-      },
-      {
-        path: "/detail/:id(\\d+)",
-        name: "DemoDetail",
-        component: () => import("@/views/demo/route/detail.vue"),
-        meta: { title: "详情页缓存", icon: "user", hidden: true, keepAlive: true },
-      },
-      {
-        path: "/route-example/edit/:id(\\d+)",
-        name: "RouteExampleEdit",
-        component: () => import("@/views/demo/route/navigate/edit.vue"),
-        // 无 query.activeMenu（直接打开/分享链接）时兜底高亮来源列表菜单
-        meta: {
-          title: "跳转编辑页",
-          icon: "user",
-          hidden: true,
-          activeMenu: "/route-example/navigate",
-        },
       },
     ],
   },

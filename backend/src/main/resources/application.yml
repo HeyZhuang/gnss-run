@@ -4,10 +4,6 @@ spring:
     name: youlai-boot
   profiles:
     active: dev
-  config:
-    # 代码生成的内部默认配置
-    import:
-      - classpath:codegen.yml
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
   cache:

@@ -135,36 +135,6 @@
                 </el-button>
               </el-form>
 
-              <div v-if="IS_DEMO_SITE" class="login-card__demo">
-                <span>已预填演示账号</span>
-                <el-popover
-                  v-model:visible="demoVisible"
-                  trigger="click"
-                  placement="bottom"
-                  :width="248"
-                  popper-class="login-card__demo-popper"
-                >
-                  <template #reference>
-                    <button type="button" class="login-card__link">切换账号</button>
-                  </template>
-                  <div class="login-card__demo-title">密码统一 123456，点击直接填入</div>
-                  <div class="login-card__demo-list">
-                    <button
-                      v-for="account in demoAccounts"
-                      :key="account.username"
-                      type="button"
-                      class="login-card__demo-chip"
-                      :class="{ 'is-active': loginFormData.username === account.username }"
-                      :aria-pressed="loginFormData.username === account.username"
-                      :title="account.username"
-                      @click="fillDemoAccount(account)"
-                    >
-                      {{ account.label }}
-                    </button>
-                  </div>
-                </el-popover>
-              </div>
-
               <div class="login-card__alt">
                 <div class="login-card__alt-divider">其他登录方式</div>
                 <div class="login-card__alt-list">
@@ -210,7 +180,6 @@ import router from "@/router";
 import { useUserStore } from "@/stores";
 import { AuthStorage } from "@/utils/auth";
 import { appConfig } from "@/settings";
-import { IS_DEMO_SITE } from "@/constants";
 import ResetPassword from "./components/ResetPassword.vue";
 import QrCodeLogin from "./components/QrCodeLogin.vue";
 import logo from "@/assets/images/logo.png";
@@ -230,8 +199,8 @@ const UserIcon = markRaw(User);
 const LockIcon = markRaw(Lock);
 
 const loginFormData = ref<LoginRequest>({
-  username: IS_DEMO_SITE ? "youlai" : "",
-  password: IS_DEMO_SITE ? "123456" : "",
+  username: "",
+  password: "",
   captchaId: "",
   captchaCode: "",
   rememberMe: AuthStorage.getRememberMe(),
@@ -245,29 +214,6 @@ const loginRules = computed(() => ({
   ],
   captchaCode: [{ required: true, trigger: "blur", message: "请输入验证码" }],
 }));
-
-// 工作流演示账号，与 workflow.sql 预置数据一致
-const demoAccounts = [
-  { username: "employee", label: "员工·发起" },
-  { username: "dept_manager", label: "部门主管·审批" },
-  { username: "manager", label: "总经理" },
-  { username: "finance", label: "财务" },
-  { username: "clerk", label: "行政" },
-];
-
-// 演示账号弹层显隐
-const demoVisible = ref(false);
-
-/**
- * 填充演示账号
- */
-function fillDemoAccount(account: { username: string }): void {
-  loginFormData.value.username = account.username;
-  loginFormData.value.password = "123456";
-  demoVisible.value = false;
-  // 账号密码已填好，直接把焦点交给验证码，减少一次手动点击
-  captchaInputRef.value?.focus();
-}
 
 /**
  * 刷新验证码

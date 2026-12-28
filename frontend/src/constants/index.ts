@@ -4,7 +4,6 @@
 export const APP_PREFIX = "vea";
 
 /** 演示账号和社区推广仅在开发环境及官方演示站显示 */
-export const IS_DEMO_SITE = import.meta.env.DEV || location.hostname === "admin.youlai.tech";
 
 /**
  * 超级管理员角色标识，拥有系统最高权限
